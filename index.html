@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>DCC Equipment Audit Engine</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>tailwind.config = { theme: { extend: { colors: { slate: { 850: '#151e2e' } } } } }</script>
+    
+    <!-- jsPDF & SignaturePad -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
+
+    <style>
+        .hidden { display: none !important; }
+        .fade-in { animation: fadeIn 0.3s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        canvas#signature-pad { touch-action: none; }
+        input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); }
+    </style>
+</head>
+<body class="min-h-screen bg-slate-900 text-slate-100 p-4 font-sans selection:bg-emerald-500">
+
+    <div class="max-w-2xl mx-auto pb-20">
+        <header class="mb-6 border-b border-slate-700 pb-4">
+            <h1 class="text-2xl font-bold text-emerald-500">DCC Audit Tracker</h1>
+            <p class="text-sm text-slate-400">IET 5th Ed Compliance Module | Auditor: Elwyn Jones</p>
+        </header>
+
+        <!-- Step 1: Context, Asset ID & Fault Report -->
+        <div id="step-1" class="space-y-4 fade-in">
+            <h2 class="text-lg font-bold border-l-4 border-blue-500 pl-3">Step 1: Site Context & Fault Report</h2>
+            <div class="bg-slate-800 p-4 rounded-lg space-y-4 border border-slate-700">
+                <input type="text" id="loc-name" placeholder="Location Name (e.g., County Hall)" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white">
+                <input type="text" id="loc-id" placeholder="Location ID (e.g., CH-01)" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white">
+                <input type="text" id="op-name" placeholder="Operator's Name" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white">
+
+                <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-700">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Asset Number</label>
+                        <input type="text" id="asset-number" placeholder="e.g., DCC-00147" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Serial Number</label>
+                        <input type="text" id="serial-number" placeholder="From equipment label" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white">
+                    </div>
+                </div>
+                <p class="text-[10px] text-slate-500">These two fields anchor the asset trail for this item across every future audit — record them exactly as they appear on the equipment.</p>
+
+                <div class="pt-2 border-t border-slate-700">
+                    <label class="block text-xs text-slate-400 mb-1 font-bold uppercase">Report a Fault</label>
+                    <textarea id="op-problem" rows="3" placeholder="Describe any fault reported by the operator (leave blank if none)..." class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white"></textarea>
+                </div>
+            </div>
+            <button onclick="nextStep(2)" class="w-full py-4 bg-blue-600 hover:bg-blue-700 rounded-lg font-bold shadow-md transition-all">Next: Equipment & Compliance →</button>
+        </div>
+
+        <!-- Step 2: Equipment ID & IET 5th Ed Engine -->
+        <div id="step-2" class="space-y-4 fade-in hidden">
+            <h2 class="text-lg font-bold border-l-4 border-amber-500 pl-3">Step 2: Equipment & Compliance (IET 5th Ed)</h2>
+            <div class="bg-slate-800 p-4 rounded-lg space-y-4 border border-slate-700">
+                <input type="text" id="equip-id" placeholder="Equipment Make & Model (e.g., Numatic Henry)" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white">
+                <textarea id="equip-desc" rows="2" placeholder="Brief Description (e.g., 230v Tub Vacuum)" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white"></textarea>
+                
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Equipment Class</label>
+                        <select id="input-class" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="calculateCompliance()">
+                            <option value="Class II">Class II (Double Insulated)</option>
+                            <option value="Class I">Class I (Earthed)</option>
+                            <option value="Class III">Class III (SELV)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Usage Environment</label>
+                        <select id="input-env" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="calculateCompliance()">
+                            <option value="school">School / Public Area / Cleaning</option>
+                            <option value="office">Static Office (Low Risk)</option>
+                            <option value="harsh">Harsh / Workshop (High Risk)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="p-4 bg-slate-900 rounded border border-slate-700 mt-2">
+                    <h3 class="text-sm font-bold text-amber-400 mb-3">Audit Sticker Data</h3>
+                    
+                    <label class="text-xs text-slate-400 block mb-1">Last PAT Date (Leave blank if no sticker exists)</label>
+                    <input type="date" id="date-pat" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-white mb-4" onchange="calculateCompliance()">
+                    
+                    <div class="p-3 bg-amber-900/20 border border-amber-500/30 rounded">
+                        <h4 class="text-xs text-amber-300 font-bold uppercase mb-2">Automated Compliance Output</h4>
+                        
+                        <label class="text-[10px] text-slate-400 block">Required Next Action Date</label>
+                        <input type="text" id="calc-next-date" class="w-full bg-transparent text-white font-bold text-sm outline-none mb-2" readonly value="IMMEDIATE (Baseline Needed)">
+                        
+                        <label class="text-[10px] text-slate-400 block">Assigned Test Protocol</label>
+                        <textarea id="calc-tests" rows="2" class="w-full bg-transparent text-emerald-400 font-bold text-xs outline-none resize-none" readonly>Formal Visual Insp, Insulation Resistance, Load/Leakage</textarea>
+                    </div>
+
+                    <!-- Emergency overdue / no-record flag -->
+                    <div id="emergency-alert" class="hidden mt-4 p-4 bg-red-950/40 border-2 border-red-500 rounded-lg">
+                        <h4 class="text-sm font-bold text-red-400 uppercase mb-2">⚠ Non-Compliant — Action Required</h4>
+                        <p class="text-xs text-red-200 mb-3" id="emergency-message"></p>
+                        <p class="text-xs text-slate-300 mb-2">This item cannot remain in unsupervised service until one of the following is recorded:</p>
+                        <div class="flex flex-col gap-2 mb-3">
+                            <label class="flex items-center gap-3 p-3 border border-red-500/50 rounded"><input type="radio" name="emergency-action" value="emergency_test" onchange="handleEmergencyAction()" class="w-5 h-5 text-red-500"> Schedule Emergency PAT Test</label>
+                            <label class="flex items-center gap-3 p-3 border border-red-500/50 rounded"><input type="radio" name="emergency-action" value="quarantine" onchange="handleEmergencyAction()" class="w-5 h-5 text-amber-500"> Quarantine Item & Replace</label>
+                        </div>
+                        <div id="emergency-test-fields" class="hidden mb-2">
+                            <label class="text-xs text-slate-400 block mb-1">Emergency Test Scheduled For</label>
+                            <input type="date" id="emergency-test-date" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="captureEmergencyDetails()">
+                        </div>
+                        <div id="quarantine-fields" class="hidden mb-2 space-y-2">
+                            <label class="text-xs text-slate-400 block mb-1">Quarantine Date</label>
+                            <input type="date" id="quarantine-date" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="captureEmergencyDetails()">
+                            <label class="text-xs text-slate-400 block mb-1">Replacement Equipment (make/model of new item)</label>
+                            <input type="text" id="replacement-model" placeholder="e.g. Numatic Henry HVR200 (new unit)" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="captureEmergencyDetails()">
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-slate-400 block mb-1">Replacement Asset Number</label>
+                                    <input type="text" id="replacement-asset-number" placeholder="e.g., DCC-00212" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="captureEmergencyDetails()">
+                                </div>
+                                <div>
+                                    <label class="text-xs text-slate-400 block mb-1">Replacement Serial Number</label>
+                                    <input type="text" id="replacement-serial-number" placeholder="From new equipment label" class="w-full bg-slate-900 border border-slate-600 rounded p-3 text-white" onchange="captureEmergencyDetails()">
+                                </div>
+                            </div>
+                            <p class="text-[10px] text-slate-500">These start the asset trail for the new unit at this location, linked from the withdrawn item's record.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="nextStep(1)" class="w-1/3 py-4 bg-slate-700 rounded-lg font-bold">Back</button>
+                <button onclick="nextStep(3)" class="w-2/3 py-4 bg-amber-600 hover:bg-amber-700 rounded-lg font-bold shadow-md transition-all">Next: Photo Capture →</button>
+            </div>
+        </div>
+
+        <!-- Step 3: Photos -->
+        <div id="step-3" class="space-y-4 fade-in hidden">
+            <h2 class="text-lg font-bold border-l-4 border-emerald-500 pl-3">Step 3: Photographic Evidence</h2>
+            <div class="bg-slate-800 p-4 rounded-lg space-y-6 border border-slate-700">
+                
+                <div>
+                    <label class="block text-sm font-bold mb-2 text-blue-300">1. Equipment Overview Photo</label>
+                    <input type="file" accept="image/*" capture="environment" onchange="handleImage(event, 'equip')" class="w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:bg-blue-600 file:text-white">
+                    <img id="prev-img-equip" class="mt-2 w-full h-32 object-cover rounded border border-slate-600 hidden">
+                </div>
+
+                <div>
+                    <label class="block text-sm font-bold mb-2 text-amber-300">2. PAT Test Sticker Photo</label>
+                    <input type="file" accept="image/*" capture="environment" onchange="handleImage(event, 'pat')" class="w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:bg-amber-600 file:text-white">
+                    <img id="prev-img-pat" class="mt-2 w-full h-32 object-cover rounded border border-slate-600 hidden">
+                </div>
+
+                <div>
+                    <label class="block text-sm font-bold mb-2 text-emerald-300">3. DCC Inspection Sticker Photo</label>
+                    <input type="file" accept="image/*" capture="environment" onchange="handleImage(event, 'insp')" class="w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:bg-emerald-600 file:text-white">
+                    <img id="prev-img-insp" class="mt-2 w-full h-32 object-cover rounded border border-slate-600 hidden">
+                </div>
+
+            </div>
+            <div class="flex gap-3">
+                <button onclick="nextStep(2)" class="w-1/3 py-4 bg-slate-700 rounded-lg font-bold">Back</button>
+                <button onclick="nextStep(4)" class="w-2/3 py-4 bg-emerald-600 hover:bg-emerald-700 rounded-lg font-bold shadow-md transition-all">Next: Training Assessment →</button>
+            </div>
+        </div>
+
+        <!-- Step 4: Training & Signature -->
+        <div id="step-4" class="space-y-4 fade-in hidden">
+            <h2 class="text-lg font-bold border-l-4 border-purple-500 pl-3">Step 4: Training Assessment</h2>
+            
+            <div class="bg-slate-800 p-4 rounded-lg space-y-4 border border-slate-700">
+                <h3 class="text-sm font-bold text-emerald-400">Training Audit</h3>
+                <p class="text-sm">Has the operator been instructed on safe operation and issue identification?</p>
+                <div class="flex gap-4">
+                    <button id="btn-train-yes" onclick="setTraining('yes')" class="flex-1 py-3 border-2 border-slate-600 rounded font-bold transition-all text-slate-400">Yes</button>
+                    <button id="btn-train-no" onclick="setTraining('no')" class="flex-1 py-3 border-2 border-slate-600 rounded font-bold transition-all text-slate-400">No</button>
+                </div>
+
+                <div id="train-actions" class="hidden mt-4 p-4 bg-slate-900 rounded border border-slate-700">
+                    <p class="text-sm mb-3">Action Required:</p>
+                    <div class="flex flex-col gap-2">
+                        <label class="flex items-center gap-3 p-3 border border-slate-600 rounded"><input type="radio" name="train-action" value="instruct_now" onchange="checkSignatureNeed()" class="w-5 h-5 text-emerald-500"> Instruct Now</label>
+                        <label class="flex items-center gap-3 p-3 border border-slate-600 rounded"><input type="radio" name="train-action" value="schedule" onchange="checkSignatureNeed()" class="w-5 h-5 text-amber-500"> Schedule Tutorial</label>
+                    </div>
+                </div>
+            </div>
+
+            <div id="signature-section" class="bg-slate-800 p-4 rounded-lg border border-slate-700 hidden">
+                <h3 class="text-sm font-bold text-blue-400 mb-2">Operator Signature (Instruction Confirmation)</h3>
+                <div class="bg-white rounded overflow-hidden border-2 border-slate-400 relative">
+                    <canvas id="signature-pad" class="w-full h-48 touch-none"></canvas>
+                </div>
+                <div class="flex justify-between mt-2">
+                    <span class="text-xs text-slate-400" id="sig-date-stamp"></span>
+                    <button onclick="sigPad.clear()" class="text-xs text-red-400 font-bold">Clear Pad</button>
+                </div>
+            </div>
+
+            <div class="flex gap-3">
+                <button onclick="nextStep(3)" class="w-1/3 py-4 bg-slate-700 rounded-lg font-bold">Back</button>
+                <button onclick="generateDualPDFs(event)" class="w-2/3 py-4 bg-purple-600 hover:bg-purple-700 rounded-lg font-bold shadow-lg transition-all">Finalize & Reports</button>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Custom Alert / Error Modal to replace default alert() -->
+    <div id="error-modal" class="fixed inset-0 z-[100] bg-slate-900/90 flex flex-col p-4 justify-center items-center backdrop-blur-sm hidden fade-in">
+        <div class="bg-red-950/80 p-6 rounded-xl border border-red-500 shadow-2xl w-full max-w-sm text-center">
+            <svg class="w-12 h-12 text-red-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+            <h3 class="text-xl font-bold text-white mb-2">Action Required</h3>
+            <p id="error-message" class="text-slate-200 mb-6 text-sm"></p>
+            <button onclick="document.getElementById('error-modal').classList.add('hidden')" class="w-full bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-lg font-bold transition-colors border border-slate-600">Dismiss</button>
+        </div>
+    </div>
+
+    <!-- Hidden Output Modal -->
+    <div id="pdf-modal" class="fixed inset-0 z-50 bg-slate-900/95 flex-col p-4 md:p-8 backdrop-blur-sm hidden fade-in items-center justify-center">
+        <div class="bg-slate-800 p-8 rounded-xl border border-slate-700 shadow-2xl w-full max-w-md text-center">
+            <h3 class="text-2xl font-bold text-slate-100 mb-4">Reports Generated</h3>
+            
+            <div id="output-list" class="space-y-3 mb-6 text-left">
+                <!-- Dynamically injected files will appear here -->
+            </div>
+            
+            <div class="flex flex-col gap-3">
+                <button id="btn-share-pdf" onclick="shareAllPDFs()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-lg font-bold shadow-md transition-colors text-lg flex justify-center items-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path></svg>
+                    Email / Share All Reports
+                </button>
+                <button onclick="resetApp()" class="w-full bg-slate-700 hover:bg-slate-600 text-white py-3 rounded-lg font-bold transition-colors mt-2 border border-slate-600">
+                    Close & Start New Audit
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // System State
+        let state = { images: { equip: null, pat: null, insp: null }, trainingStatus: null, trainingAction: null, emergency: { status: 'compliant', action: null, testDate: null, quarantineDate: null, replacementModel: null, replacementAssetNumber: null, replacementSerialNumber: null } };
+        let sigPad = null;
+        let generatedFiles = []; 
+
+        document.getElementById('sig-date-stamp').textContent = new Date().toLocaleDateString('en-GB');
+
+        // Custom Error Message helper (Replacing alert)
+        function showError(msg) {
+            document.getElementById('error-message').textContent = msg;
+            document.getElementById('error-modal').classList.remove('hidden');
+        }
+
+        // --- IET 5th Edition Compliance Engine ---
+        function calculateCompliance() {
+            const lastPat = document.getElementById('date-pat').value;
+            const equipClass = document.getElementById('input-class').value;
+            const env = document.getElementById('input-env').value;
+
+            let nextDate = '';
+            let requiredTests = '';
+            let dueDateObj = null;
+
+            // Test Assignment Logic
+            if (equipClass === 'Class I') {
+                requiredTests = 'Formal Visual Insp, Earth Continuity, Insulation Resistance, Load/Leakage.';
+            } else if (equipClass === 'Class II') {
+                requiredTests = 'Formal Visual Insp, Insulation Resistance, Load/Leakage.';
+            } else {
+                requiredTests = 'Formal Visual Insp, Functional Test only (SELV).';
+            }
+
+            // Scheduling Logic
+            if (!lastPat) {
+                nextDate = 'IMMEDIATE (Baseline Needed)';
+                requiredTests = 'IMMEDIATE BASELINE: ' + requiredTests;
+            } else {
+                dueDateObj = new Date(lastPat);
+                let monthsToAdd = 12;
+
+                if (env === 'office') {
+                    monthsToAdd = equipClass === 'Class I' ? 12 : 24; 
+                } else if (env === 'harsh') {
+                    monthsToAdd = 6; 
+                } else {
+                    monthsToAdd = 12; 
+                }
+
+                dueDateObj.setMonth(dueDateObj.getMonth() + monthsToAdd);
+                nextDate = dueDateObj.toLocaleDateString('en-GB');
+            }
+
+            document.getElementById('calc-next-date').value = nextDate;
+            document.getElementById('calc-tests').value = requiredTests;
+
+            // --- Overdue / no-record flag ---
+            const today = new Date(); today.setHours(0,0,0,0);
+            let status = 'compliant';
+            let message = '';
+
+            if (!lastPat) {
+                status = 'no_record';
+                message = 'No PAT record found for this item — there is no evidence it has ever been tested under the assigned protocol.';
+            } else if (dueDateObj < today) {
+                status = 'overdue';
+                const daysOverdue = Math.floor((today - dueDateObj) / (1000 * 60 * 60 * 24));
+                message = `This item is ${daysOverdue} day(s) past its legislated retest date (${nextDate}). It should not remain in unsupervised service.`;
+            }
+
+            state.emergency.status = status;
+            const alertBox = document.getElementById('emergency-alert');
+            if (status !== 'compliant') {
+                alertBox.classList.remove('hidden');
+                document.getElementById('emergency-message').textContent = message;
+            } else {
+                alertBox.classList.add('hidden');
+            }
+        }
+
+        // Emergency action selection
+        function handleEmergencyAction() {
+            const checked = document.querySelector('input[name="emergency-action"]:checked');
+            state.emergency.action = checked ? checked.value : null;
+            document.getElementById('emergency-test-fields').classList.toggle('hidden', state.emergency.action !== 'emergency_test');
+            document.getElementById('quarantine-fields').classList.toggle('hidden', state.emergency.action !== 'quarantine');
+            captureEmergencyDetails();
+        }
+
+        function captureEmergencyDetails() {
+            state.emergency.testDate = document.getElementById('emergency-test-date').value;
+            state.emergency.quarantineDate = document.getElementById('quarantine-date').value;
+            state.emergency.replacementModel = document.getElementById('replacement-model').value;
+            state.emergency.replacementAssetNumber = document.getElementById('replacement-asset-number').value;
+            state.emergency.replacementSerialNumber = document.getElementById('replacement-serial-number').value;
+        }
+
+        // Navigation
+        function nextStep(step) {
+            if (step === 3 && state.emergency.status !== 'compliant') {
+                if (!state.emergency.action) {
+                    showError('This item is non-compliant with its PAT retest schedule. Please select an emergency action (test or quarantine) before continuing.');
+                    return;
+                }
+                if (state.emergency.action === 'emergency_test' && !document.getElementById('emergency-test-date').value) {
+                    showError('Please set a date for the emergency PAT test.');
+                    return;
+                }
+                if (state.emergency.action === 'quarantine' && (!document.getElementById('quarantine-date').value || !document.getElementById('replacement-model').value)) {
+                    showError('Please provide both the quarantine date and the replacement equipment details.');
+                    return;
+                }
+                if (state.emergency.action === 'quarantine' && (!document.getElementById('replacement-asset-number').value || !document.getElementById('replacement-serial-number').value)) {
+                    showError('Please provide the Asset Number and Serial Number for the replacement item, to start its audit trail at this location.');
+                    return;
+                }
+            }
+            document.querySelectorAll('[id^="step-"]').forEach(el => el.classList.add('hidden'));
+            document.getElementById(`step-${step}`).classList.remove('hidden');
+            window.scrollTo(0,0);
+            if(step === 4 && (state.trainingStatus === 'yes' || state.trainingAction === 'instruct_now')) { setTimeout(initSignaturePad, 100); }
+        }
+
+        // Image Handling
+        function handleImage(e, key) {
+            const file = e.target.files[0];
+            if(!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const rawUrl = event.target.result;
+                const img = new Image();
+                img.onload = () => {
+                    const MAX_DIM = 600;
+                    let { width, height } = img;
+                    if (width > MAX_DIM || height > MAX_DIM) {
+                        const scale = MAX_DIM / Math.max(width, height);
+                        width = Math.round(width * scale);
+                        height = Math.round(height * scale);
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width; canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    const compressedUrl = canvas.toDataURL('image/jpeg', 0.65);
+
+                    state.images[key] = { mime: 'image/jpeg', url: compressedUrl };
+                    const imgEl = document.getElementById(`prev-img-${key}`);
+                    imgEl.src = compressedUrl; imgEl.classList.remove('hidden');
+                };
+                img.onerror = () => {
+                    state.images[key] = { mime: file.type, url: rawUrl };
+                    const imgEl = document.getElementById(`prev-img-${key}`);
+                    imgEl.src = rawUrl; imgEl.classList.remove('hidden');
+                };
+                img.src = rawUrl;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // Training Logic
+        function setTraining(status) {
+            state.trainingStatus = status;
+            document.getElementById('btn-train-yes').className = `flex-1 py-3 border-2 rounded font-bold transition-all ${status==='yes' ? 'bg-emerald-600 border-emerald-400 text-white' : 'border-slate-600 text-slate-400 bg-slate-900'}`;
+            document.getElementById('btn-train-no').className = `flex-1 py-3 border-2 rounded font-bold transition-all ${status==='no' ? 'bg-rose-600 border-rose-400 text-white' : 'border-slate-600 text-slate-400 bg-slate-900'}`;
+            
+            const actionBox = document.getElementById('train-actions');
+            if(status === 'no') { actionBox.classList.remove('hidden'); } 
+            else { actionBox.classList.add('hidden'); document.querySelectorAll('input[name="train-action"]').forEach(r => r.checked = false); state.trainingAction = null; }
+            checkSignatureNeed();
+        }
+
+        function checkSignatureNeed() {
+            if(document.querySelector('input[name="train-action"]:checked')) { state.trainingAction = document.querySelector('input[name="train-action"]:checked').value; }
+            const sigBox = document.getElementById('signature-section');
+            if (state.trainingStatus === 'yes' || state.trainingAction === 'instruct_now') { sigBox.classList.remove('hidden'); setTimeout(initSignaturePad, 50); } 
+            else { sigBox.classList.add('hidden'); }
+        }
+
+        function initSignaturePad() {
+            const canvas = document.getElementById('signature-pad');
+            if(!sigPad && canvas.offsetWidth > 0) {
+                canvas.width = canvas.offsetWidth; canvas.height = canvas.offsetHeight;
+                sigPad = new SignaturePad(canvas, { backgroundColor: 'rgb(255,255,255)' });
+            } else if (sigPad && canvas.width !== canvas.offsetWidth) {
+                canvas.width = canvas.offsetWidth; canvas.height = canvas.offsetHeight; sigPad.clear();
+            }
+        }
+
+        function formatDate(dateStr) {
+            if(!dateStr) return 'No Record Found';
+            const [y, m, d] = dateStr.split('-'); return `${d}/${m}/${y}`;
+        }
+
+        async function getImgDims(url) {
+            return new Promise(resolve => { const img = new Image(); img.onload = () => resolve({ w: img.width, h: img.height }); img.src = url; });
+        }
+
+        // Dual PDF Generation
+        async function generateDualPDFs(e) {
+            const requiresSig = (state.trainingStatus === 'yes' || state.trainingAction === 'instruct_now');
+            if(requiresSig && (!sigPad || sigPad.isEmpty())) { showError("Operator signature required for instruction certification."); return; }
+
+            const btn = e.target;
+            const originalText = btn.textContent;
+            btn.textContent = 'Compiling Documents...';
+            btn.disabled = true;
+            generatedFiles = []; 
+
+            try {
+                const { jsPDF } = window.jspdf;
+                const locID = document.getElementById('loc-id').value || 'Unk';
+                const equipID = document.getElementById('equip-id').value || 'Unknown Equipment';
+                const timeStamp = Date.now();
+
+                const locName = document.getElementById('loc-name').value || 'N/A';
+                const opName = document.getElementById('op-name').value || 'N/A';
+                const assetNumber = document.getElementById('asset-number').value || 'Not Recorded';
+                const serialNumber = document.getElementById('serial-number').value || 'Not Recorded';
+                const assetFileTag = (document.getElementById('asset-number').value || locID).replace(/\s+/g, '_');
+                const today = new Date().toLocaleDateString('en-GB');
+
+                // DOC 1: EQUIPMENT STOCK RECORD
+                const doc1 = new jsPDF('p', 'mm', 'a4');
+                
+                // Helper for condensed grid layout
+                const addCompactText = (text, x, y, maxWidth, size=10, style='normal', color=[0,0,0]) => {
+                    doc1.setFontSize(size); doc1.setFont("helvetica", style); doc1.setTextColor(...color);
+                    const lines = doc1.splitTextToSize(text, maxWidth);
+                    doc1.text(lines, x, y);
+                    return (lines.length * (size * 0.4)) + 4; // Return height consumed
+                };
+
+                // Header
+                doc1.setFillColor(15, 23, 42); doc1.rect(0, 0, 210, 25, 'F');
+                addCompactText("DCC Equipment Stock Record", 15, 17, 180, 16, 'bold', [255,255,255]);
+
+                // Subheader Banner
+                doc1.setFillColor(240,240,240); doc1.rect(15, 30, 180, 18, 'F');
+                addCompactText(`Location: ${locName} (${locID})`, 20, 37, 170, 12, 'bold');
+                addCompactText(`Audit Date: ${today} | Auditor: Elwyn Jones`, 20, 43, 170, 10);
+
+                let yLeft = 55;
+                let yRight = 55;
+
+                // --- Left Column: Identity ---
+                yLeft += addCompactText("Asset Identity:", 15, yLeft, 85, 12, 'bold', [16, 185, 129]);
+                yLeft += addCompactText(`Asset Number: ${assetNumber}`, 15, yLeft, 85, 10, 'bold');
+                yLeft += addCompactText(`Serial Number: ${serialNumber}`, 15, yLeft, 85, 10, 'bold');
+                yLeft += addCompactText(`Make/Model: ${equipID}`, 15, yLeft, 85, 10, 'bold');
+                yLeft += addCompactText(`Desc: ${document.getElementById('equip-desc').value || 'Not Provided'}`, 15, yLeft, 85, 9);
+                yLeft += addCompactText(`Class: ${document.getElementById('input-class').value} | Env: ${document.getElementById('input-env').options[document.getElementById('input-env').selectedIndex].text}`, 15, yLeft, 85, 9);
+                yLeft += addCompactText(`Problem Reported: ${document.getElementById('op-problem').value || 'None'}`, 15, yLeft, 85, 9, 'italic', [100,100,100]);
+
+                // --- Right Column: Compliance ---
+                yRight += addCompactText("Compliance Scheduling (IET 5th Ed):", 110, yRight, 85, 12, 'bold');
+                yRight += addCompactText(`Last PAT: ${formatDate(document.getElementById('date-pat').value)}`, 110, yRight, 85, 10);
+                yRight += addCompactText(`Req. Next Action: ${document.getElementById('calc-next-date').value}`, 110, yRight, 85, 10, 'bold', [220, 38, 38]);
+                yRight += addCompactText(`Protocol: ${document.getElementById('calc-tests').value}`, 110, yRight, 85, 9, 'bold');
+                yRight += 4; // extra spacing before emergency blocks
+
+                if (state.emergency.status !== 'compliant') {
+                    yRight += addCompactText('EMERGENCY ACTION REQUIRED', 110, yRight, 85, 11, 'bold', [220,38,38]);
+                    const statusLabel = state.emergency.status === 'no_record' ? 'No PAT record found.' : 'Item overdue for retest.';
+                    yRight += addCompactText(statusLabel, 110, yRight, 85, 9, 'bold', [220,38,38]);
+
+                    if (state.emergency.action === 'emergency_test') {
+                        yRight += addCompactText(`Action: Emergency PAT on ${formatDate(state.emergency.testDate)}.`, 110, yRight, 85, 9, 'bold');
+                    } else if (state.emergency.action === 'quarantine') {
+                        yRight += addCompactText(`Action: Quarantined on ${formatDate(state.emergency.quarantineDate)}.`, 110, yRight, 85, 9, 'bold');
+                        yRight += addCompactText(`Repl Model: ${state.emergency.replacementModel || 'N/A'}`, 110, yRight, 85, 9);
+                        yRight += addCompactText(`Repl Asset: ${state.emergency.replacementAssetNumber || 'N/A'}`, 110, yRight, 85, 9);
+                        yRight += addCompactText(`Repl Serial: ${state.emergency.replacementSerialNumber || 'N/A'}`, 110, yRight, 85, 9);
+                    } else {
+                        yRight += addCompactText('Action Taken: Not recorded.', 110, yRight, 85, 9, 'bold', [220,38,38]);
+                    }
+                }
+
+                // Synchronize Y axis below the columns
+                let y1 = Math.max(yLeft, yRight) + 8;
+                doc1.setDrawColor(200,200,200); doc1.line(15, y1, 195, y1); y1 += 8;
+
+                // --- Photos Section (Side-by-Side Horizontal Grid) ---
+                if(state.images.equip || state.images.pat || state.images.insp) {
+                    let xPhoto = 15;
+                    const drawImg1 = async (obj, title) => {
+                        if(!obj) return;
+                        const d = await getImgDims(obj.url);
+                        const boxW = 55; const boxH = 45;
+                        const ratio = Math.min(boxW/d.w, boxH/d.h);
+                        doc1.setFontSize(9); doc1.setFont("helvetica", "bold"); doc1.setTextColor(0,0,0); 
+                        doc1.text(title, xPhoto, y1);
+                        doc1.addImage(obj.url, obj.mime.includes('png')?'PNG':'JPEG', xPhoto, y1+4, d.w*ratio, d.h*ratio);
+                        xPhoto += 60; // Move right for next photo thumbnail
+                    };
+                    
+                    const startY = y1;
+                    await drawImg1(state.images.equip, "Equipment");
+                    await drawImg1(state.images.pat, "PAT Sticker");
+                    await drawImg1(state.images.insp, "Inspection");
+                    y1 = startY + 55;
+                }
+
+                // Legal basis footer
+                y1 += 5; doc1.line(15, y1, 195, y1); y1 += 6;
+                addCompactText("Legal Basis (reference only):", 15, y1, 180, 8, 'bold', [120,120,120]);
+                y1 += 4;
+                addCompactText("Electricity at Work Regulations 1989 (Reg. 4 — duty to maintain to prevent danger); Health and Safety at Work etc. Act 1974; Provision and Use of Work Equipment Regulations 1998, Reg. 5 & 6 (maintenance and inspection); IET Code of Practice for In-Service Inspection and Testing of Electrical Equipment (5th Edition). Consult a competent person or H&S advisor for specific compliance duties.", 15, y1, 180, 8, 'italic', [130,130,130]);
+
+                const b1 = doc1.output('blob');
+                generatedFiles.push({ file: new File([b1], `Equip_Record_${assetFileTag}_${timeStamp}.pdf`, { type: 'application/pdf' }), url: URL.createObjectURL(b1), name: `Equip_Record_${assetFileTag}.pdf`, icon: '📋' });
+
+                // DOC 2: OPERATOR TRAINING CERTIFICATE
+                if (state.trainingStatus === 'yes' || state.trainingAction === 'instruct_now' || state.trainingAction === 'schedule') {
+                    const doc2 = new jsPDF('p', 'mm', 'a4');
+                    let y2 = 20;
+
+                    const addText2 = (text, x, maxWidth, size=10, style='normal', color=[0,0,0]) => {
+                        doc2.setFontSize(size); doc2.setFont("helvetica", style); doc2.setTextColor(...color);
+                        const lines = doc2.splitTextToSize(text, maxWidth);
+                        if(y2 + (lines.length*5) > 280) { doc2.addPage(); y2 = 20; }
+                        doc2.text(lines, x, y2); y2 += (lines.length * (size * 0.4)) + 5;
+                    };
+
+                    doc2.setFillColor(88, 28, 135); doc2.rect(0, 0, 210, 25, 'F'); 
+                    addText2("DCC Operator Training Certificate", 15, 180, 16, 'bold', [255,255,255]);
+                    y2 = 35;
+
+                    doc2.setFillColor(240,240,240); doc2.rect(15, y2-5, 180, 25, 'F');
+                    addText2(`Operator Name: ${opName}`, 20, 170, 12, 'bold');
+                    addText2(`Location: ${locName} (${locID})`, 20, 170, 10);
+                    addText2(`Date: ${today}`, 20, 170, 10);
+                    y2 += 10;
+
+                    addText2(`Reference Equipment: ${equipID}`, 15, 180, 12, 'bold');
+                    addText2(`Asset Number: ${assetNumber}   |   Serial Number: ${serialNumber}`, 15, 180, 10);
+                    y2 += 5;
+
+                    if(requiresSig) {
+                        addText2("Declaration:", 15, 180, 12, 'bold');
+                        addText2("I confirm that the above-named operator has been instructed on the safe operation, pre-use visual checking, and issue identification reporting procedures for this specific class of equipment.", 15, 180, 10);
+                        y2 += 5;
+                        addText2(`Instructor Name: Elwyn Jones`, 15, 180, 10, 'bold');
+                        addText2(`Date Instructed: ${today}`, 15, 180, 10, 'bold');
+                        
+                        if(sigPad && !sigPad.isEmpty()) {
+                            y2 += 10;
+                            doc2.text("Operator Signature Confirmation:", 15, y2);
+                            doc2.addImage(sigPad.toDataURL(), 'PNG', 15, y2+2, 80, 30);
+                            doc2.rect(15, y2+2, 80, 30);
+                            y2 += 38; // Push the Y axis below the boundaries of the signature pad
+                        }
+                    } else if(state.trainingAction === 'schedule') {
+                        addText2("STATUS: Operator currently NOT instructed. Formal tutorial scheduled.", 15, 180, 12, 'bold', [217, 119, 6]);
+                    }
+
+                    y2 += 8; doc2.line(15, y2, 195, y2); y2 += 5;
+                    addText2("Legal Basis (reference only):", 15, 180, 8, 'bold', [120,120,120]);
+                    addText2("Health and Safety at Work etc. Act 1974 (general duty to instruct and inform); Provision and Use of Work Equipment Regulations 1998, Reg. 8 & 9 (information, instruction and training on work equipment); Management of Health and Safety at Work Regulations 1999, Reg. 3 (risk assessment). Consult a competent person or H&S advisor for specific compliance duties.", 15, 180, 8, 'italic', [130,130,130]);
+
+                    const b2 = doc2.output('blob');
+                    generatedFiles.push({ file: new File([b2], `Training_Cert_${opName.replace(/\s+/g, '_')}_${timeStamp}.pdf`, { type: 'application/pdf' }), url: URL.createObjectURL(b2), name: `Training_Cert_${opName.replace(/\s+/g, '_')}.pdf`, icon: '🎓' });
+                }
+
+                // ==========================================
+                // DOC 3: CSV DATA EXTRACT (For Spreadsheet)
+                // ==========================================
+                const csvHeaders = ["Location", "Location ID", "Asset Number", "Serial Number", "Make/Model", "Equipment Class", "Environment", "Last PAT Date", "Next Action Due", "Compliance Status", "Emergency Action", "Operator", "Instructed"];
+                
+                const csvRow = [
+                    locName, locID, assetNumber, serialNumber, equipID, 
+                    document.getElementById('input-class').value,
+                    document.getElementById('input-env').options[document.getElementById('input-env').selectedIndex].text,
+                    document.getElementById('date-pat').value || 'No Record',
+                    document.getElementById('calc-next-date').value,
+                    state.emergency.status,
+                    state.emergency.action || 'None Required',
+                    opName,
+                    state.trainingStatus || 'Not Recorded'
+                ];
+
+                // Safely format for Excel (escapes quotes and commas)
+                const processRow = (row) => row.map(val => `"${String(val).replace(/"/g, '""')}"`).join(',');
+                const csvContent = processRow(csvHeaders) + '\n' + processRow(csvRow);
+                
+                const b3 = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                generatedFiles.push({ 
+                    file: new File([b3], `Asset_Data_${assetFileTag}.csv`, { type: 'text/csv' }), 
+                    url: URL.createObjectURL(b3), 
+                    name: `Asset_Data_${assetFileTag}.csv`, 
+                    icon: '📊' 
+                });
+
+                // ==========================================
+                // Update UI Modal
+                // ==========================================
+                const listEl = document.getElementById('output-list');
+                listEl.innerHTML = generatedFiles.map(f => `
+                    <div class="flex items-center justify-between bg-slate-900 p-3 rounded border border-slate-700">
+                        <div class="flex items-center gap-3">
+                            <span class="text-2xl">${f.icon}</span>
+                            <div>
+                                <p class="text-sm font-bold text-white">${f.name}</p>
+                                <p class="text-xs text-slate-400">${(f.file.size/1024).toFixed(1)} KB</p>
+                            </div>
+                        </div>
+                        <button onclick="downloadSingle('${f.url}', '${f.name}')" class="text-xs bg-slate-700 hover:bg-blue-600 text-white px-3 py-2 rounded transition-colors">Download</button>
+                    </div>
+                `).join('');
+
+                const canActuallyShareFiles = !!(navigator.canShare && navigator.canShare({ files: generatedFiles.map(f => f.file) }));
+                document.getElementById('btn-share-pdf').style.display = canActuallyShareFiles ? 'flex' : 'none';
+                document.getElementById('pdf-modal').classList.replace('hidden', 'flex');
+
+            } catch (err) {
+                console.error(err);
+                showError("Failed to generate PDFs. Please check the console for details.");
+            } finally {
+                btn.textContent = originalText;
+                btn.disabled = false;
+            }
+        }
+
+        function downloadSingle(url, name) {
+            const a = document.createElement('a');
+            a.href = url; a.download = name;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        }
+
+        async function shareAllPDFs() {
+            if(!navigator.canShare) return;
+            const filesArray = generatedFiles.map(f => f.file);
+            try { 
+                await navigator.share({ 
+                    title: 'DCC Audit Documents', 
+                    text: `Audit files attached for ${document.getElementById('loc-name').value}`,
+                    files: filesArray 
+                }); 
+            } catch(e) { console.error("Share failed", e); }
+        }
+
+        function resetApp() { location.reload(); }
+
+    </script>
+</body>
+</html>
